@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Multi-Object Online Lap Timer</title>
+    <style>
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: #121214; color: #e1e1e6; margin: 0; padding: 20px; display: flex; flex-direction: column; align-items: center; }
+        .container { max-width: 800px; width: 100%; background: #202024; padding: 25px; border-radius: 12px; box-shadow: 0 4px 20px rgba(0,0,0,0.5); }
+        h2 { text-align: center; color: #04d361; margin-top: 0; }
+        .hidden { display: none !important; }
+        input, select, button { padding: 12px; border-radius: 6px; border: none; font-size: 16px; margin: 5px 0; }
+        input { background: #121214; color: white; width: calc(100% - 24px); }
+        button { cursor: pointer; font-weight: bold; background: #04d361; color: #121214; transition: 0.2s; }
+        button:hover { opacity: 0.9; }
+        .btn-danger { background: #e04646; color: white; }
+        .btn-warn { background: #ffbb00; color: #121214; }
+        .btn-secondary { background: #4e4e54; color: white; }
+        
+        /* Room Screen */
+        .room-box { display: flex; flex-direction: column; gap: 10px; }
+        
+        /* Dashboard Screen */
+        .header-status { display: flex; justify-content: space-between; align-items: center; background: #121214; padding: 10px 15px; border-radius: 8px; margin-bottom: 20px; border-left: 5px solid #04d361; }
+        .global-controls { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; margin-bottom: 20px; }
+        .add-competitor-box { display: flex; gap: 10px; margin-bottom: 20px; }
+        .add-competitor-box input { flex: 1; }
+        
+        /* Competitor Card */
+        .competitor-list { display: flex; flex-direction: column; gap: 15px; }
+        .card { background: #29292e; padding: 15px; border-radius: 8px; border: 1px solid #323238; }
+        .card-header { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #323238; padding-bottom: 8px; margin-bottom: 10px; }
+        .comp-name { font-size: 18px; font-weight: bold; color: #ffd700; }
+        .timer-display { font-size: 28px; font-family: monospace; color: #ffffff; font-weight: bold; }
+        .stats-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; font-size: 14px; background: #121214; padding: 8px; border-radius: 6px; text-align: center; margin-bottom: 10px; }
+        .stat-val { font-weight: bold; color: #04d361; font-family: monospace; }
+        
+        /* Result Modal/Box */
+        .result-box { background: #121214; border: 2px solid #ffd700; border-radius: 8px; padding: 15px; margin-top: 20px; }
+        .result-table { width: 100%; border-collapse: collapse; margin-top: 10px; }
+        .result-table th, .result-table td { padding: 10px; text-align: left; border-bottom: 1px solid #323238; }
+        .result-table th { color: #04d361; }
+        .badge-fastest { background: #ffd700; color: black; padding: 2px 6px; border-radius: 4px; font-size: 11px; font-weight: bold; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <!-- SCREEN 1: LOGIN / ENTER ROOM -->
+    <div id="roomScreen" class="room-box">
+        <h2>🏁 Multi-Object Lap Timer</h2>
+        <p style="text-align: center; color: #a8a8b3;">Buat ruang balap online baru atau gabung ke yang sudah ada.</p>
+        <label>Nama Kamu:</label>
+        <input type="text" id="usernameInput" placeholder="Contoh: Andi Admin" value="User Admin">
+        <label>ID Room / Nama Server:</label>
+        <input type="text" id="roomIdInput" placeholder="Contoh: BalapanSoreHari" value="Room1024">
+        <button onclick="joinRoom()">Masuk & Buat Room Online</button>
+    </div>
+
+    <!-- SCREEN 2: MAIN DASHBOARD -->
+    <div id="dashboardScreen" class="hidden">
+        <div class="header-status">
+            <div>
+                <span style="color: #a8a8b3;">Room:</span> <strong id="displayRoomId" style="color: #04d361;">-</strong> | 
+                <span style="color: #a8a8b3;">User:</span> <strong id="displayUsername">-</strong>
+            </div>
+            <button class="btn-danger" style="padding: 6px 12px; font-size: 14px;" onclick="leaveRoom()">Keluar Room</button>
+        </div>
+
+        <!-- Global Session Controls -->
+        <div class="global-controls">
+            <button onclick="startAll()">▶ START ALL</button>
+            <button class="btn-warn" onclick="pauseAll()">⏸ PAUSE ALL</button>
+            <button class="btn-danger" onclick="finishAll()">🏁 FINISH ALL</button>
+        </div>
+
+        <!-- Add Competitor -->
+        <div class="add-competitor-box">
+            <input type="text" id="newCompetitorName" placeholder="Ketik nama benda/kompetitor baru...">
+            <button onclick="addCompetitor()">+ Tambah</button>
+        </div>
+
+        <!-- Live Results Panel (Muncul saat Pause / Finish) -->
+        <div id="resultPanel" class="result-box hidden">
+            <h3 id="resultTitle" style="margin-top:0; color:#ffd700;">📊 Hasil Sementara (PAUSE)</h3>
+            <table class="result-table">
+                <thead>
+                    <tr>
+                        <th>Pos</th>
+                        <th>Nama Kompetitor</th>
+                        <th>Lap Tercepat</th>
+                        <th>Rata-rata Lap</th>
+                        <th>Total Lap</th>
+                    </tr>
+                </thead>
+                <tbody id="resultTableBody"></tbody>
+            </table>
+        </div>
+
+        <h3 style="border-bottom: 1px solid #323238; padding-bottom: 8px;">📋 Daftar Kompetitor Aktif</h3>
+        <!-- Active Competitor List -->
+        <div id="competitorList" class="competitor-list"></div>
+    </div>
+</div>
+
+<script>
+    let currentRoom = null;
+    let currentUser = null;
+    let competitors = [];
+    let globalTimerInterval = null;
+    let isRunning = false;
+    let startTime = 0;
+    let elapsedTime = 0;
+
+    function joinRoom() {
+        const username = document.getElementById('usernameInput').value.trim();
+        const roomId = document.getElementById('roomIdInput').value.trim();
+        
+        if(!username || !roomId) {
+            alert("Nama dan ID Room tidak boleh kosong!");
+            return;
+        }
+
+        currentRoom = roomId;
+        currentUser = username;
+
+        document.getElementById('displayRoomId').innerText = currentRoom;
+        document.getElementById('displayUsername').innerText = currentUser;
+
+        document.getElementById('roomScreen').classList.add('hidden');
+        document.getElementById('dashboardScreen').classList.remove('hidden');
+        
+        // Data awal simulasi otomatis
+        if(competitors.length === 0) {
+            competitors = [
+                { id: 1, name: "Benda Alfa", lastLap: 0, laps: [], fastestLap: Infinity, currentElapsed: 0 },
+                { id: 2, name: "Benda Beta", lastLap: 0, laps: [], fastestLap: Infinity, currentElapsed: 0 }
+            ];
+        }
+        renderCompetitors();
+    }
+
+    function leaveRoom() {
+        if(confirm("Apakah kamu yakin ingin keluar dari Room? Sesi hitungan saat ini akan direset.")) {
+            stopTimerLoop();
+            competitors = [];
+            isRunning = false;
+            elapsedTime = 0;
+            document.getElementById('resultPanel').classList.add('hidden');
+            document.getElementById('dashboardScreen').classList.add('hidden');
+            document.getElementById('roomScreen').classList.remove('hidden');
+        }
+    }
+
+    function addCompetitor() {
+        const input = document.getElementById('newCompetitorName');
+        const name = input.value.trim();
+        if(!name) return;
+
+        competitors.push({
+            id: Date.now(),
+            name: name,
+            lastLap: 0,
+            laps: [],
+            fastestLap: Infinity,
+            currentElapsed: 0
+        });
+        input.value = '';
+        renderCompetitors();
+    }
+
+    function renderCompetitors() {
+        const listContainer = document.getElementById('competitorList');
+        listContainer.innerHTML = '';
+
+        competitors.forEach(comp => {
+            const card = document.createElement('div');
+            card.className = 'card';
+            
+            const totalLaps = comp.laps.length;
+            const avgLap = totalLaps > 0 ? (comp.laps.reduce((a,b)=>a+b, 0) / totalLaps).toFixed(2) + 's' : '-';
+            const fastest = comp.fastestLap === Infinity ? '-' : comp.fastestLap.toFixed(2) + 's';
+            const displayTime = formatTime(comp.currentElapsed + elapsedTime);
+
+            card.innerHTML = `
+                <div class="card-header">
+                    <span class="comp-name">${comp.name}</span>
+                    <span class="timer-display" id="timer-${comp.id}">${displayTime}</span>
+                </div>
+                <div class="stats-grid">
+                    <div>Lap Terakhir<br><span class="stat-val">${comp.lastLap > 0 ? comp.lastLap.toFixed(2)+'s' : '-'}</span></div>
+                    <div>Rata-rata<br><span class="stat-val">${avgLap}</span></div>
+                    <div>Tercepat<br><span class="stat-val" style="color:#ffd700;">${fastest}</span></div>
+                </div>
+                <div style="display:flex; justify-content: space-between; align-items:center;">
+                    <span style="font-size:14px; color:#a8a8b3;">Total Lap: <b>${totalLaps}</b></span>
+                    <button class="btn-secondary" onclick="recordNewLap(${comp.id})">🏁 NEW LAP</button>
+                </div>
+            `;
+            listContainer.appendChild(card);
+        });
+    }
+
+    function startAll() {
+        if(isRunning) return;
+        isRunning = true;
+        document.getElementById('resultPanel').classList.add('hidden');
+        startTime = Date.now() - elapsedTime;
+        globalTimerInterval = setInterval(() => {
+            elapsedTime = (Date.now() - startTime) / 1000;
+            competitors.forEach(comp => {
+                const el = document.getElementById(`timer-${comp.id}`);
+                if(el) {
+                    el.innerText = formatTime(comp.currentElapsed + elapsedTime);
+                }
+            });
+        }, 50);
+    }
+
+    function stopTimerLoop() {
+        clearInterval(globalTimerInterval);
+        isRunning = false;
+    }
+
+    function pauseAll() {
+        if(!isRunning) return;
+        stopTimerLoop();
+        showResults("⏸ Hasil Sementara (PAUSE ALL)");
+    }
+
+    function finishAll() {
+        stopTimerLoop();
+        showResults("🏆 Hasil Akhir Pertandingan (FINISH ALL)");
+    }
+
+    function recordNewLap(id) {
+        if(!isRunning) return;
+        const comp = competitors.find(c => c.id === id);
+        if(!comp) return;
+
+        const currentTotalTime = comp.currentElapsed + elapsedTime;
+        const totalPreviousLapsTime = comp.laps.reduce((a,b) => a+b, 0);
+        const lapTime = currentTotalTime - totalPreviousLapsTime;
+
+        if(lapTime > 0.1) { 
+            comp.laps.push(lapTime);
+            comp.lastLap = lapTime;
+            if(lapTime < comp.fastestLap) {
+                comp.fastestLap = lapTime;
+            }
+            renderCompetitors();
+        }
+    }
+
+    function showResults(titleText) {
+        document.getElementById('resultTitle').innerText = titleText;
+        const tbody = document.getElementById('resultTableBody');
+        tbody.innerHTML = '';
+
+        let sorted = [...competitors].sort((a, b) => a.fastestLap - b.fastestLap);
+        let absoluteFastest = Math.min(...competitors.map(c => c.fastestLap));
+
+        sorted.forEach((comp, index) => {
+            const totalLaps = comp.laps.length;
+            const avgLap = totalLaps > 0 ? (comp.laps.reduce((a,b)=>a+b, 0) / totalLaps).toFixed(2) + 's' : '-';
+            const fastestStr = comp.fastestLap === Infinity ? '-' : comp.fastestLap.toFixed(2) + 's';
+            const isAbsolute = comp.fastestLap === absoluteFastest && absoluteFastest !== Infinity;
+
+            const tr = document.createElement('tr');
+            tr.innerHTML = `
+                <td><b>#${index + 1}</b></td>
+                <td>${comp.name} ${isAbsolute ? '<span class="badge-fastest">⚡ FASTEST</span>' : ''}</td>
+                <td>${fastestStr}</td>
+                <td>${avgLap}</td>
+                <td>${totalLaps}</td>
+            `;
+            tbody.appendChild(tr);
+        });
+
+        document.getElementById('resultPanel').classList.remove('hidden');
+    }
+
+    function formatTime(seconds) {
+        const mins = Math.floor(seconds / 60);
+        const secs = Math.floor(seconds % 60);
+        const ms = Math.floor((seconds % 1) * 100);
+        return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}.${ms.toString().padStart(2, '0')}`;
+    }
+</script>
+</body>
+</html>
